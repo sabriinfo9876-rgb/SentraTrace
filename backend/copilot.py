@@ -7,6 +7,22 @@ import httpx
 from .store import Store
 
 Language = Literal["en", "roman", "ur"]
+EVENT_ID = re.compile(r"(?<![\w-])EVT-([0-9a-f]{16})(?![\w-])", re.IGNORECASE)
+
+EVENT_REPLY = {
+    "en": (
+        "Event {id}\nSource: {source} · Decision: {status}\nReason: {reason}\nRecommended fix: {recommendation}",
+        "Event {id} was not found in this workspace. Copy the full event ID from Incidents and try again.",
+    ),
+    "roman": (
+        "Event {id}\nSource: {source} · Faisla: {status}\nWajah: {reason}\nRecommended fix: {recommendation}",
+        "Event {id} is workspace mein nahi mila. Incidents se poora event ID copy karke dobara bhejo.",
+    ),
+    "ur": (
+        "واقعہ {id}\nذریعہ: {source} · فیصلہ: {status}\nوجہ: {reason}\nتجویز کردہ حل: {recommendation}",
+        "واقعہ {id} اس ورک اسپیس میں نہیں ملا۔ واقعات کی فہرست سے مکمل آئی ڈی کاپی کر کے دوبارہ بھیجیں۔",
+    ),
+}
 
 MESSAGES = {
     "help": (
@@ -70,6 +86,19 @@ def topic(question: str) -> str:
 
 
 def answer(store: Store, user_id: str, question: str, language: Language):
+    match = EVENT_ID.search(question)
+    if match:
+        event_id = "EVT-" + match.group(1).lower()
+        found, missing = EVENT_REPLY[language]
+        with store.connect() as db:
+            event = db.execute("""
+                SELECT id, source, status, reason, recommendation
+                FROM events WHERE id = ? AND user_id = ?
+            """, (event_id, user_id)).fetchone()
+        if event is None:
+            return missing.format(id=event_id), "workspace"
+        return found.format(**dict(event)), "workspace"
+
     subject = topic(question)
     first, second = BASIC[language]
     if subject == "summary":

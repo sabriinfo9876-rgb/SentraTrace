@@ -94,3 +94,32 @@ class CopilotStoreTests(unittest.TestCase):
                 result = self.client.post("/api/copilot", headers=HEADERS, json=payload).json()
                 self.assertEqual(result["mode"], "fallback")
                 self.assertIn("ownership", result["text"])
+
+    def test_copilot_explains_a_specific_event_only_in_its_own_workspace(self):
+        self.signup(self.client)
+        preview = self.client.post("/api/simulate/bola", headers=HEADERS).json()
+        event_id = preview["raw"]["id"]
+        payload = {"message": f"Event {event_id.lower()} kyun block hua? Recommended fix batao.",
+                   "language": "roman"}
+        with patch.dict("os.environ", {"CYBERGUARD_GEMINI_API_KEY": "test-only"}):
+            with patch("backend.copilot.httpx.Client") as client_factory:
+                response = self.client.post("/api/copilot", headers=HEADERS, json=payload)
+                self.assertEqual(response.status_code, 200)
+                result = response.json()
+                self.assertEqual(result["mode"], "workspace")
+                self.assertIn(event_id, result["text"])
+                self.assertIn("Source: Preview · Faisla: Blocked", result["text"])
+                self.assertIn(preview["explanation"], result["text"])
+                self.assertIn(preview["remediation"], result["text"])
+                client_factory.assert_not_called()
+
+        with TestClient(self.app) as another:
+            self.signup(another, "second@example.test")
+            foreign = another.post("/api/copilot", headers=HEADERS, json=payload).json()
+            unknown = another.post("/api/copilot", headers=HEADERS, json={
+                **payload, "message": "Event EVT-0000000000000000 kyun block hua?",
+            }).json()
+            self.assertEqual(foreign["mode"], "workspace")
+            self.assertEqual(foreign["text"].replace(event_id, "EVT-0000000000000000"), unknown["text"])
+            self.assertIn("is workspace mein nahi mila", foreign["text"])
+            self.assertNotIn(preview["explanation"], foreign["text"])
